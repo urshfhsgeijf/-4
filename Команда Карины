@@ -1,0 +1,118 @@
+echo "# -4" >> README.md
+git init
+git add README.md
+git commit -m "первый коммит"
+git branch -M main
+git remote add origin https://github.com/urshfhsgeijf/-4.git
+git push -u origin main
+// OrchestrationTestEngine.java
+package com.testorchestrator.core;
+
+import com.testorchestrator.models.*;
+import com.testorchestrator.ai.TestGenerator;
+import com.testorchestrator.executors.ChainExecutor;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+
+import java.util.*;
+
+public class OrchestrationTestEngine {
+    private final TestGenerator aiTestGenerator;
+    private final ChainExecutor chainExecutor;
+    
+    public OrchestrationTestEngine() {
+        this.aiTestGenerator = new TestGenerator();
+        this.chainExecutor = new ChainExecutor();
+    }
+    
+    public Mono<TestExecutionResult> executeBusinessProcessTest(
+        String bpmnDefinition, 
+        Map<String, String> openApiSpecs,
+        TestConfig config) {
+        
+        return aiTestGenerator.generateTestScenarios(bpmnDefinition, openApiSpecs)
+            .flatMap(scenarios -> 
+                Flux.fromIterable(scenarios)
+                    .flatMap(scenario -> 
+                        chainExecutor.executeScenario(scenario)
+                            .map(result -> new ScenarioResult(scenario, result))
+                    )
+                    .collectList()
+                    .map(this::buildTestReport)
+            );
+    }
+    
+    private TestExecutionResult buildTestReport(List<ScenarioResult> results) {
+        long passed = results.stream().filter(r -> r.result().isSuccess()).count();
+        long failed = results.size() - passed;
+        
+        return TestExecutionResult.builder()
+            .executionTime(java.time.LocalDateTime.now())
+            .totalScenarios(results.size())
+            .passedScenarios(passed)
+            .failedScenarios(failed)
+            .successRate((double) passed / results.size() * 100)
+            .scenarioResults(results)
+            .build();
+    }
+}
+
+// TestGenerator.java - ИИ-генератор тестовых сценариев
+class TestGenerator {
+    public Mono<List<TestScenario>> generateTestScenarios(
+        String bpmnDefinition, 
+        Map<String, String> openApiSpecs) {
+        
+        return Mono.fromCallable(() -> {
+            List<TestScenario> scenarios = new ArrayList<>();
+            
+            // Анализ BPMN и генерация основных happy path сценариев
+            TestScenario happyPath = generateHappyPathScenario(bpmnDefinition, openApiSpecs);
+            scenarios.add(happyPath);
+            
+            // Генерация edge cases через ИИ-анализ
+            scenarios.addAll(generateEdgeCases(happyPath, openApiSpecs));
+            
+            // Генерация негативных сценариев
+            scenarios.addAll(generateNegativeScenarios(bpmnDefinition));
+            
+            return scenarios;
+        });
+    }
+    
+    private TestScenario generateHappyPathScenario(String bpmn, Map<String, String> apiSpecs) {
+        return TestScenario.builder()
+            .name("Happy Path - Основной сценарий")
+            .steps(extractStepsFromBPMN(bpmn))
+            .testData(generateRealisticTestData(apiSpecs))
+            .build();
+    }
+}
+
+// ChainExecutor.java - исполнитель цепочек вызовов
+class ChainExecutor {
+    public Mono<StepExecutionResult> executeScenario(TestScenario scenario) {
+        return Flux.fromIterable(scenario.getSteps())
+            .concatMap(step -> executeStep(step, scenario.getContext()))
+            .collectList()
+            .map(results -> {
+                boolean success = results.stream().allMatch(StepExecutionResult::isSuccess);
+                return new StepExecutionResult(success, results);
+            });
+    }
+    
+    private Mono<StepExecutionResult> executeStep(TestStep step, TestContext context) {
+        return Mono.fromCallable(() -> {
+            // Выполнение API-вызова
+            ApiResponse response = executeApiCall(step, context);
+            
+            // Валидация ответа
+            boolean isValid = validateResponse(response, step.getExpectedOutcome());
+            
+            // Извлечение данных для следующих шагов
+            context.storeStepData(step.getName(), response.getData());
+            
+            return new StepExecutionResult(isValid, response, step.getName());
+        });
+    }
+}
